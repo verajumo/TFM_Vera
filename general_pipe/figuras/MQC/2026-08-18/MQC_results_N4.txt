@@ -1,0 +1,6 @@
+MQC RESULTS - GHZ STATE, N = 4
+Generated: 2026-08-18 16:13
+Population source: fallback (no pop_post)
+
+       I_0       I_N         P         C         F
+    0.0199    0.0004    0.2828    0.0414    0.1621
