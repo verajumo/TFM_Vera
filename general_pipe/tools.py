@@ -16,6 +16,8 @@ from pathlib import Path
 from datetime import datetime
 import json, gzip, collections
 import glob
+import re
+
 
 
 
@@ -890,24 +892,24 @@ def parity_QX(A_pe, B_pe):
 
 ## FORMAS DE CALCULAR Q_ABi
 
-def Q_AB(A,B,seed=63):
+def Q_AB(A,B,Ape,seed=63):
     roundsZ=len(A)
     bobs = B.shape[0]
-    n = roundsZ//3
+    m = len(Ape)
 
     rng = np.random.default_rng(seed)
-    idx = rng.choice(roundsZ, size=n, replace=False)
+    idx = rng.choice(roundsZ, size=m, replace=False)
     Asub = A[idx]
     Bsub = [B[i][idx] for i in range(bobs)]
 
-    Q = []
+    Q = [] 
     
     for bob in range(bobs):
         q = 0
-        for bit in range(n):
+        for bit in range(m):
             if int(Asub[bit]) != int(Bsub[bob][bit]):
                 q += 1
-        Q.append(q/n)       
+        Q.append(q/m)       
 
     return Q
 
@@ -975,7 +977,7 @@ def process_all(base_path):
         assert A.shape[0] == B.shape[1], f"A y B descuadran en rondas: {file}"
         carpeta = file.parent.name  # ej: "18-08-morning"
         Qx = parity_QX(A_pe, B_pe)
-        Qab = Q_AB(A, B)
+        Qab = Q_AB(A, B, A_pe)
         r = key_rate(Qx, Qab)
         r_min = key_rate_bound(Qx, Qab)
         entry = {"file": file.name, "Qx": float(Qx),
@@ -1074,7 +1076,7 @@ def pe():
         A_pe = np.asarray(d["A_pe"], dtype=np.int8)
         B_pe = np.asarray(d["B_pe"], dtype=np.int8)
         Qx = parity_QX(A_pe, B_pe)
-        Qab = Q_AB(A, B)
+        Qab = Q_AB(A, B, A_pe)
         filas.append({"carpeta": ruta.parent.name, "N": d["n"], "config": d.get("config"),
                     "p_e": d["p_e"], "seed": d.get("seed"), "rounds": d.get("rounds"),
                     "file": ruta.name, "Qx": float(Qx), "r": float(key_rate(Qx, Qab))})
@@ -1132,7 +1134,7 @@ def Lrounds():
             if B.shape[0] != d["n"] - 1 or B.shape[1] != A.shape[0]:
                 raise ValueError(f"shapes A={A.shape} B={B.shape} N={d['n']}")
             Qx = parity_QX(A_pe, B_pe)
-            Qab = Q_AB(A, B)
+            Qab = Q_AB(A, B, A_pe)
             filas.append({"carpeta": sesion, "config": d.get("config"),
                         "rounds": d["rounds"], "p_e": d.get("p_e"), "seed": d.get("seed"),
                         "file": ruta.name, "Qx": float(Qx), "Qab_max": float(np.max(Qab)),
@@ -1166,3 +1168,50 @@ def Lrounds():
             r=np.array([f["r"] for f in filas]),
             Qx=np.array([f["Qx"] for f in filas]),
             Qab_max=np.array([f["Qab_max"] for f in filas]))
+
+
+def sameRounds(L, base):
+    TS_PATTERN = re.compile(r"_(\d{4}-\d{2}-\d{2})_(\d{6})\.json")
+    fig_dir = Path(f"/home/veraajm/TFM_Vera/general_pipe/figuras/keyRates_{L}")
+    fig_dir.mkdir(parents=True, exist_ok=True)
+
+    def cargar(ruta):
+        abrir = gzip.open if ruta.suffix == ".gz" else open
+        with abrir(ruta, "rt") as f:
+            return json.load(f)
+
+    filas = []
+    for ruta in sorted(r for r in base.rglob("cka_*.json*") if r.is_file()):
+        d = cargar(ruta)
+        A = np.asarray(d["A"], dtype=np.int8)
+        B = np.asarray(d["B"], dtype=np.int8)
+        A_pe = np.asarray(d["A_pe"], dtype=np.int8)
+        B_pe = np.asarray(d["B_pe"], dtype=np.int8)
+
+        Qx = parity_QX(A_pe, B_pe)
+        Qab = Q_AB(A, B, A_pe)
+        r = key_rate(Qx, Qab)
+
+        m = TS_PATTERN.search(ruta.name)
+        label = m.group(1)[5:] + "\n" + m.group(2)[:2] + ":" + m.group(2)[2:4] if m else ruta.name
+
+        filas.append({"file": ruta.name, "r": r, "label": label})
+        print(f"{ruta.name}: r = {r:.4f}")
+
+    run_index = np.arange(1, len(filas) + 1)
+    r_vals = np.array([f["r"] for f in filas])
+    labels = [f["label"] for f in filas]
+
+    fig, ax = plt.subplots(figsize=(8.0, 3.8))
+    ax.plot(run_index, r_vals, "o")
+    ax.axhline(0.0, ls=":", lw=0.8, color="k")
+    ax.set_xticks(run_index)
+    ax.set_xticklabels(labels, rotation=45, ha="right", fontsize=7)
+    ax.set_xlabel("Execution date / time")
+    ax.set_ylabel(r"Asymptotic secret key rate $r_\infty$")
+    ax.set_title(f"$N=3$, $L={L}$ rounds (repeated executions)")
+    ax.grid(alpha=0.3)
+    fig.tight_layout()
+    fig.savefig(fig_dir / "key_rate_vs_run_index.pdf")
+
+    return filas
